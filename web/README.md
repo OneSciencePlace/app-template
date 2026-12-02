@@ -141,6 +141,57 @@ in effect, `session-env.sh` gives the session its own: `HOME` becomes
 `TMPDIR` is unset or `/tmp`). Values the job set itself, including the real
 `HOME` Apptainer provides, are kept.
 
+## A persistent home
+
+The run profile gives every session an empty home (`--contain`). To give a
+user a home that lasts between sessions, such as a folder per student on a
+class's machine, pass it to Apptainer as the home, not as a bind:
+
+```bash
+export APPTAINERENV_OSP_APP_TOKEN="$TOKEN"
+apptainer run \
+  --contain --pid --ipc --cleanenv --no-mount bind-paths,cwd \
+  --home /srv/students/alice:/home/ospuser --pwd /home/ospuser \
+  --env OSP_APP_PORT=6080 \
+  --env TMPDIR=/home/ospuser/.osp_tmp \
+  --env XDG_CACHE_HOME=/home/ospuser/.osp_tmp/cache \
+  app-NAME-sif_latest.sif
+```
+
+- **`--home <folder>:<path>`, not `--bind`.** Under `--contain` Apptainer puts
+  an empty in-memory directory at the home's path, and its documentation
+  warns that a `--bind` there ends up empty. `--home` binds the folder and
+  sets `HOME`, and the passwd entry's home, to `<path>`, even with
+  `--cleanenv`. `session-env.sh` keeps a `HOME` the run set; it replaces only
+  the image's `/tmp` default.
+- **One path inside for everyone.** The path inside the container can be the
+  same for every user (`/home/ospuser` here); each session binds only its own
+  user's folder. Under one shared account, the code that starts the session is
+  the only thing that tells users apart, so it must pick the right folder. Keep
+  the same path from then on: some files record their absolute path (a Python
+  environment, for one).
+- **`--pwd` at the home, and no `--bind "$PWD:$PWD"`.** The app opens on its
+  working directory, so work is saved in the home, and the directory the
+  session was started from stays out of the container (`--no-mount cwd`).
+  Keep `--pwd "$PWD" --bind "$PWD:$PWD"` only if you also want a working
+  directory per session; the home is then under `~`.
+- **`TMPDIR` and `XDG_CACHE_HOME` in the home.** Without the job directory,
+  `TMPDIR` would fall back to the private `/tmp` (~64 MB). The entrypoint
+  creates `TMPDIR` if it is missing, so the folder need not exist beforehand.
+  Set `XDG_CACHE_HOME` too: its default, `$TMPDIR/<session directory
+  name>/cache`, is a new folder each session that nothing removes, harmless in
+  a job directory but a growing pile in a home. A name starting with a dot
+  keeps the folder out of the app's file browser.
+- **Docker:** `-v /srv/students/alice:/home/ospuser -e HOME=/home/ospuser
+  --workdir /home/ospuser`, with `TMPDIR` and `XDG_CACHE_HOME` as above; the
+  folder must be writable by the `--user` uid.
+- **Through the portal,** a home is an addition to the run profile: each
+  system that offers it records it, with its reason, in the pairing's §1
+  (`osp-ops`, `runbooks/validate-system.md`, part C).
+
+What lasts besides the user's files depends on the app; app-jupyter's README
+says what does in a Jupyter session.
+
 ## One shape
 
 Every interactive app — noVNC, JupyterLab, RStudio, ParaView — starts the app
