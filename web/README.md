@@ -185,12 +185,15 @@ apptainer run \
 - **Docker:** `-v /srv/students/alice:/home/ospuser -e HOME=/home/ospuser
   --workdir /home/ospuser`, with `TMPDIR` and `XDG_CACHE_HOME` as above; the
   folder must be writable by the `--user` uid.
-- **Through the portal,** a home is an addition to the run profile: each
+- **Through the portal,** the flags go in the app form's **Parameters** ->
+  **Container launch arguments**, and `TMPDIR` and `XDG_CACHE_HOME` in
+  **Parameters** -> **Environment variables** (as `NAME=value`, not `--env`).
+  A home is an addition to the run profile: each
   system that offers it records it, with its reason, in the pairing's §1
   (`osp-ops`, `runbooks/validate-system.md`, part C).
 
-What lasts besides the user's files depends on the app; app-jupyter's README
-says what does in a Jupyter session.
+What lasts besides the user's files depends on the app; app-jupyter's
+`docs/how-it-works.md` says what does in a Jupyter session.
 
 ## One shape
 
@@ -238,8 +241,8 @@ stderr, and pid, access log and every temp path under
 `$OSP_APP_SOCK_DIR/nginx`, because the `.sif` is read-only.
 
 `session-env.sh` also adds an `/etc/passwd` entry for the runtime uid when it
-can, so `whoami` works — see *Why `--user`* in the repo README for when that
-applies.
+can, so `whoami` works — see *Why `--user`* in each app's `docs/local-testing.md` for
+when that applies.
 
 ## Multi-process apps: `supervise.sh`
 

@@ -2,7 +2,7 @@
 
 ## What it is
 
-The starting point for building a new containerised application in this family
+The starting point for building a new containerized application in this family
 — not an application itself. There is nothing here to run and nothing to see;
 it is the skeleton you copy when you want to add something new.
 

@@ -7,7 +7,7 @@ deliberately minimal: they exist to illustrate the configure → build → host
 mechanism, not to be impressive software.
 
 This file records the decisions that are *not* obvious from reading the files,
-so a new working session (human or Claude) can pick up without re-deriving them.
+so a new working session can pick up without re-deriving them.
 
 It lives in `app-template`, the skeleton every app is copied from; an app
 copied from the template deletes its copy (§7). Naming, versions and terms
@@ -20,7 +20,6 @@ system and an image are validated for interactive apps
 passed (`inventory/validations.yml`), and the design notes behind the
 security model below (`design/app-hardening/`).
 
-- **Design rationale, diagrams, rollout steps:** <https://claude.ai/code/artifact/0d075c28-9523-4374-9dc1-8be504fa31f2>
 - **Layout:** `app-template/` is the copy-me skeleton (not a deployable app).
   Worked examples:
   `app-object-detection` (batch), `app-jupyter` (web: JupyterLab behind the
@@ -28,11 +27,20 @@ security model below (`design/app-hardening/`).
   The same detector wrapped in each kind of interactive app:
   `app-object-detection-jupyter` (web, a tutorial notebook),
   `app-object-detection-novnc-pcmanfm` (desktop, one desktop app on a light
-  desktop stack).
-- **Status of the examples.** `app-template` and `app-novnc` (from `1.0.0`)
-  follow this document. The other examples are being brought in line; until
-  an example's first release after this change, where it and this document
-  differ, this document is right.
+  desktop stack). An image built on `app-jupyter` with only a list of
+  packages: `app-jupyter-scipy`, the one to copy for a Jupyter app.
+- **Status of the examples.** Every example follows this document in its
+  current release. Where an example and this document differ, this document
+  is right.
+- **Documentation in each repo.** `README.md` is for newcomers: what the app
+  is, how to try it, how to use it. The rest is in `docs/`:
+  `build-your-own.md` (building on it: your program, your packages, the
+  command), `local-testing.md` (building and running it on your own
+  computer), `osp-app-setup.md` (setting it up in an OSP portal, step by
+  step), `osp-portal.md` (how OSP runs it), `osp-staff.md` (OSP's testing and
+  validation), and `how-it-works.md` where the design needs explaining.
+  `OVERVIEW.md` is the short description users see. `docs/` is in
+  `.dockerignore`, so documentation never changes an image.
 
 ---
 
@@ -159,7 +167,9 @@ from everything in the image, after the last package install
 (`find / -xdev -perm /6000 -type f -exec chmod a-s {} +`). Interactive images
 make `/etc/passwd` group-writable (§4a, *Two things that only bite locally*);
 under a plain `docker run` without `no-new-privileges`, that plus a setuid
-`su` is a way to root inside the container. Keep the line.
+`su` is a way to root inside the container. Keep the line. It is a default
+an image may leave out (§2a, *What users and image authors may do*), but
+setuid files fail the image's validation.
 
 ---
 
@@ -297,7 +307,7 @@ interactive app (§4a) is at least the app and the gate. There is no single real
 `exec` into, and `exec`ing one of them discards the shell that owns the rest —
 along with its `trap`.
 
-The `app-object-detection-novnc-*` apps found this the expensive way. Their
+The first object-detection desktop apps found this the expensive way. Their
 orderly shutdown was written, was correct, and had never run once, because
 `exec /app/web/token-gate.sh` replaced the shell that installed it a hundred
 lines earlier. Nothing was ever *stopped*; it was destroyed when the container's
@@ -345,7 +355,7 @@ osp_supervise                                              # never returns
   Tapis captures it with the job and nothing is written into the job
   directory.
 
-The launcher hands out a session's link once `/healthz` answers (§4a); tests
+The launcher is to hand out a session's link only once `/healthz` answers (§4a); tests
 also wait for the supervisor's `[supervise] supervising:` line before acting
 on a session.
 
@@ -444,9 +454,7 @@ and the usual small tools (BusyBox is enough) for `session-env.sh`; nginx with
 `bash nginx gettext-envsubst`); RHEL 8 and Ubuntu 20.04 lack bash 5.1. Every interactive image runs
 `RUN /app/web/check-deps.sh` after installing its packages: it names anything
 missing as a warning in the build log (it never fails the build), which is
-easier to act on than a session failing on a compute node. Apps released before the kit (`app-novnc` `1.0.0`, the
-object-detection desktops) still carry a copy of `web/` until their next
-release.
+easier to act on than a session failing on a compute node.
 
 ### The variables
 
@@ -536,7 +544,7 @@ language that app happens to be.
 - `GET /healthz`, ungated → `ok` with 200 once the app answers 2xx for
   `OSP_APP_HEALTH_PATH`, 503 before. It is `auth_request` against the upstream
   plus a static `ok` file, so nothing of the app's own response reaches the
-  caller. The launcher waits for it before handing out the link. It means
+  caller. The launcher is to wait for it before handing out the link. It means
   "ready", not "the desktop is usable".
 - **Every `proxy_set_header` is inside `location /`.** nginx inherits
   `proxy_set_header` from an enclosing block *only* when the current block
@@ -603,7 +611,8 @@ app-definition decision (`--home <that user's own directory>`, a leaf
 directory, never a parent other users' homes sit under), not something an
 image arranges.
 
-For Docker, the two `app-object-detection-*` desktop apps show the shape new
+For Docker, `app-object-detection-novnc-pcmanfm` and
+`app-object-detection-jupyter` show the shape new
 interactive apps should follow: `USER ospuser`, home `/home/ospuser`, mode
 **1777**, and that home is the `WORKDIR`. The older apps set `HOME=/tmp` and
 work out of `/data`.
@@ -702,9 +711,8 @@ same user, so treat the session token like any other secret:
   carries the token there. The gate logs `$uri` only.
 - **Not in processes that do not need it.** Start the app with
   `env -u OSP_APP_TOKEN` so it, and everything it starts (kernels, terminals),
-  never holds it; only the gate needs it. `app-jupyter` does; the desktops
-  (where the window manager, terminal and file manager inherit it today, which
-  `--pid` keeps from other sessions) will.
+  never holds it; only the gate needs it. Every interactive example does,
+  the desktops included.
 
 The redirect that trades `?token=` for a cookie is part of the same discipline:
 it keeps the secret out of browser history and `Referer` headers after one hop.
@@ -778,8 +786,11 @@ service account two sessions have the same uid, and so the same suffix.
   `--KernelManager.transport=ipc`, with the sockets in its runtime directory.
   Debug servers are the trap: ipykernel's debugger starts `debugpy` on a
   loopback port, which keeps listening after the debugger is turned off and
-  lets any process on the node attach to the kernel without a token, so the
-  Jupyter images remove `debugpy`. The one accepted exception is ipykernel's
+  lets any process on the node attach to the kernel without a token. Since
+  `4.6.3-osp4`, `app-jupyter` keeps `debugpy` (§2a, *What users and image
+  authors may do*): turning the debugger on exposes only that user's own
+  session, the image's README says so, and validation warns rather than
+  fails. The one accepted exception is ipykernel's
   pipe for output from forked subprocesses, a loopback port that acts only on
   messages carrying a random per-kernel key. Check a running session with
   `ss -ltn` (the gate's port, plus that pipe per Jupyter kernel) and
@@ -814,8 +825,8 @@ websockify bridges Unix socket to Unix socket and serves the noVNC client:
 entrypoint waits until `app.sock` accepts a connection before starting the
 gate, so the first request does not get a 502.
 
-The Dockerfile fails the build, not the session, if a package lacks what the
-entrypoint depends on: Xvnc's `rfbunixpath`, websockify's `--unix-listen`,
+The Dockerfile warns at build, rather than leaving a session to fail on a
+compute node, if a package lacks what the entrypoint depends on: Xvnc's `rfbunixpath`, websockify's `--unix-listen`,
 nginx's `http_auth_request_module`, bash ≥ 5.1.
 
 Install a wallpaper setter (`feh`) even though nobody asked for a wallpaper.
@@ -899,8 +910,8 @@ Silicon laptop emulates and is slow.
 
 ```bash
 cp -r app-template app-<thing> && cd app-<thing>
-rm -r CONVENTIONS.md web kit .github/workflows/kit.yml   # app-template's own; web/ comes from the kit
-# edit Dockerfile, entrypoint.sh, README.md; add the source
+rm -r CONVENTIONS.md web kit .github/workflows/kit.yml docs/build-your-own.md   # app-template's own; web/ comes from the kit
+# edit Dockerfile, entrypoint.sh, README.md, OVERVIEW.md and docs/; add the source
 git init -b main && git add -A && git commit -m "initial app-<thing>"
 gh repo create OneSciencePlace/app-<thing> --public --source=. --push
 gh run watch          # the sif job is the slow one
@@ -921,7 +932,8 @@ interactive app, the batch one for a batch app, with `TMPDIR=$PWD/tmp` and, for
 an interactive app, the token in `APPTAINERENV_OSP_APP_TOKEN`. Rule 2 above
 (read-only filesystem, small private `/tmp`) is the one that passes under
 `docker run` and fails on the cluster, and this is the cheapest place to catch
-it. Each repo's README has the run commands.
+it. Each repo's `docs/local-testing.md` has the run commands; the template's
+`docs/build-your-own.md` has every step.
 
 For an interactive app, then start **two** sessions as the same user on the
 same host, with different ports and tokens, and check they cannot reach each
@@ -962,7 +974,7 @@ Where the run profiles have been exercised:
 
 | Runtime | What | Date |
 |---|---|---|
-| SingularityCE 3.11.4 (setuid) | a FORK test system on AWS: the system and the `app-novnc` `1.0.0` image pass validation; the two together await the check through the Satellite proxy | 2026-11-12 |
+| SingularityCE 3.11.4 (setuid) | a FORK test system on AWS: the system passes validation (2026-11-12); every current release (`app-novnc` `1.0.2`, `app-object-detection-novnc-pcmanfm` `1.0.1`, `app-jupyter` `4.6.3-osp4`, `app-jupyter-scipy` `1.0.2`, `app-object-detection-jupyter` `1.1.2`, `app-object-detection` `1.0.1`) passes image validation there; the batch pairing passes, the interactive pairings await the check through the Satellite proxy | 2026-11-28 |
 | Apptainer 1.5.2 (unprivileged) | a test rig: all three validation parts, with `app-novnc` pre-release builds | 2026-11-10 |
 | Docker 29.9.2 | a test rig: `app-novnc` under OSP's Docker profile, two sessions on two job networks | 2026-11-12 |
 
