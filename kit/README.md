@@ -40,7 +40,10 @@ The kit has no automated test. Before tagging a release:
   release's files. Then with `OSP_APP_BEARER=1` (the bearer header passes with
   no cookie, a wrong one `403`, the header never reaches the app) and with
   `OSP_APP_UPSTREAM_TOKEN_FILE` (the app sees the internal token on every
-  request and on the `/healthz` check).
+  request and on the `/healthz` check), and with `OSP_APP_TOKEN_STORAGE_KEY`
+  in a real browser (headless Chrome is enough): the link with `?token=` ends on
+  the same path without it, the key holds the token, the cookie is set and
+  `HttpOnly`, the `?token=` address is not in the history, a wrong token `403`.
 - **The private network**, as an unprivileged user (`unshare -Urn true`
   works), with a stand-in app on a TCP port: only the gate listens on the
   host's network; requests reach the app through the forwarder; outbound works

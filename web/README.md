@@ -101,6 +101,7 @@ deliberately malicious native code.
 | `OSP_APP_SOCK_DIR` | — | `session-env.sh` | fresh `0700` directory under `/tmp`; never taken from the caller |
 | `OSP_APP_BEARER` | `0` | the app | `1`: programs may send the token as `Authorization: Bearer <token>` (below) |
 | `OSP_APP_UPSTREAM_TOKEN_FILE` | empty | the app | a file in `$OSP_APP_SOCK_DIR` holding the app's own internal token, which the gate sends upstream (below) |
+| `OSP_APP_TOKEN_STORAGE_KEY` | empty | the app | a key of the browser's local storage where the gate also puts the session token, for an app page that reads it from there (below) |
 | `OSP_PRIVATE_NET` | `auto` | caller | `auto`, `1` or `0`: whether an app that uses `private-net.sh` gets a private network (below) |
 | `OSP_PYTHON` | `python3` | the image | the Python that runs `osp-netns.py` and `osp-egress.py` |
 
@@ -286,7 +287,28 @@ it lets through (and on its `/healthz` check), replacing whatever the client
 sent. Users and programs never see the internal token; only the gate and the
 app hold it.
 
-Both settings are off by default, and an app that sets neither renders a
+### An app page that reads the token from the browser's storage
+
+Some apps' pages show ready-made API examples (curl commands, code snippets)
+built from a token the page keeps in the browser's local storage. With
+`OSP_APP_TOKEN_STORAGE_KEY=<that key>`, the token exchange — the link the user
+follows, `?token=` with no cookie yet — is answered by a small fixed page
+instead of the redirect: it sets the cookie as the redirect does, stores the
+session token under the key, and replaces itself with the same path without
+the token (`location.replace`, so the link stays out of the history). The
+app's page then finds the session token there, and its examples work as
+shown, for programs too (with `OSP_APP_BEARER=1`). Nothing in the app
+changes.
+
+The page's text is fixed; only the token and the key, both of restricted
+characters, are put into it, nothing from the request. The trade-off: the
+session token is then readable by scripts on the session's own pages, where
+the cookie alone is `HttpOnly`, and stays in the browser's storage after the
+session (useless by then; each session has its own hostname, so its own
+storage). Worked example: `app-web-flexserv` (FlexServ's page,
+`flexserv_smoke_token`).
+
+The three settings are off by default, and an app that sets none renders a
 gate identical in behavior to the one before they existed.
 
 ## A private network, for apps that cannot use Unix sockets

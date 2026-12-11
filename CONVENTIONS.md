@@ -473,6 +473,7 @@ easier to act on than a session failing on a compute node.
 | `OSP_APP_SOCK_DIR` | — | `session-env.sh` | a fresh `0700` directory under `/tmp`; never taken from the caller |
 | `OSP_APP_BEARER` | `0` | the app's entrypoint | `1`: the gate also accepts `Authorization: Bearer <token>`, for programs |
 | `OSP_APP_UPSTREAM_TOKEN_FILE` | empty | the app's entrypoint | a file in `$OSP_APP_SOCK_DIR` with the app's own internal token, which the gate sends upstream |
+| `OSP_APP_TOKEN_STORAGE_KEY` | empty | the app's entrypoint | a local-storage key where the token exchange also puts the session token, for an app page that reads it there |
 | `OSP_PRIVATE_NET` | `auto` | caller | for an app in a private network: `auto`, `1` or `0` (*When the app cannot use a Unix socket*) |
 | `OSP_PYTHON` | `python3` | the image | the Python that runs `osp-netns.py` and `osp-egress.py` |
 
@@ -552,6 +553,12 @@ sets `OSP_APP_BEARER=1`: the gate also lets in a request carrying
 `Authorization: Bearer <OSP_APP_TOKEN>`, on every request, with no cookie and
 no redirect, and drops that header before proxying, so the session token
 never reaches the app. Off by default; browsers are unaffected either way.
+Where the app's own page builds API examples from a token it keeps in the
+browser's local storage, `OSP_APP_TOKEN_STORAGE_KEY` names that key: the token
+exchange is then a small fixed page that sets the cookie, stores the session
+token there and replaces itself without the token, so the examples carry the
+right token. The cost, accepted per app: the token becomes readable by
+scripts on the session's pages (`web/README.md`).
 
 ### When the app cannot use a Unix socket: a private network
 

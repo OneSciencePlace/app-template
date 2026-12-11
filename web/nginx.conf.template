@@ -2,11 +2,12 @@
 # URL-token auth. Rendered by web/token-gate.sh with envsubst, which replaces
 # only the names its call lists (OSP_APP_PORT, OSP_APP_BIND, OSP_APP_TOKEN,
 # OSP_APP_TOKEN_NAME, OSP_APP_SOCK_DIR, OSP_APP_HEALTH_PATH, NGINX_DIR,
-# OSP_GATE_BEARER_KEY, OSP_GATE_UPSTREAM_AUTH, each written as a shell
-# variable below); every other $variable is nginx's own. (Named here without
-# the braces, or envsubst would replace them in this comment too.) The last
-# two are whole lines that token-gate.sh writes, empty unless the app opts in
-# (OSP_APP_BEARER, OSP_APP_UPSTREAM_TOKEN_FILE).
+# OSP_GATE_BEARER_KEY, OSP_GATE_UPSTREAM_AUTH, OSP_GATE_EXCHANGE_PAGE,
+# OSP_GATE_EXCHANGE_LOCATION, each written as a shell variable below); every
+# other $variable is nginx's own. (Named here without the braces, or envsubst
+# would replace them in this comment too.) The last four are lines that
+# token-gate.sh writes, empty unless the app opts in (OSP_APP_BEARER,
+# OSP_APP_UPSTREAM_TOKEN_FILE, OSP_APP_TOKEN_STORAGE_KEY).
 #
 # Runs entirely unprivileged: no `user` directive (that one needs root), a
 # listen port >= 1024, and every writable path under ${NGINX_DIR}, inside the
@@ -136,11 +137,21 @@ ${OSP_GATE_BEARER_KEY}
             return 503;
         }
 
+        # Empty unless the app opts in (OSP_APP_TOKEN_STORAGE_KEY): the token
+        # exchange answered with a small fixed page, which sets the cookie as
+        # above, also keeps the token in the browser's local storage under the
+        # app's key (for a page of the app's that reads it from there), and
+        # replaces itself with the same path, without the token.
+${OSP_GATE_EXCHANGE_LOCATION}
+
         location / {
             # Trade the query-string token for a cookie, then redirect to the
             # same path without it -- so the secret stops travelling in URLs,
             # browser history and Referer headers after the first hop.
             if ($gate = exchange) {
+                # Empty unless the app opts in (OSP_APP_TOKEN_STORAGE_KEY): then
+                # the exchange is answered by the page below instead.
+                ${OSP_GATE_EXCHANGE_PAGE}
                 add_header Set-Cookie "${OSP_APP_TOKEN_NAME}=${OSP_APP_TOKEN}; Path=/; HttpOnly; SameSite=Lax; Secure" always;
                 return 302 $uri;
             }
