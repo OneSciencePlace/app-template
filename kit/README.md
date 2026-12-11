@@ -16,17 +16,44 @@ by tag and digest, and keep no copy of `web/` (CONVENTIONS.md §4a, "The kit").
   The run's summary shows the digest to pin.
 - **Build it locally**, from the repository root:
   `docker build -f kit/Dockerfile -t app-kit:dev .`
-- **What it holds:** `web/`'s five files and `web/README.md`, at `/app/web/`,
-  with their modes set. A change to `web/README.md` is a change to the kit.
+- **What it holds:** `web/`'s files and `web/README.md`, at `/app/web/`, with
+  their modes set: the session, the gate and the supervisor, which every
+  interactive app uses, and `private-net.sh`, `osp-netns.py` and
+  `osp-egress.py`, which only apps in a private network use. A change to
+  `web/README.md` is a change to the kit. A new file in `web/` must also be
+  named in `kit/Dockerfile`.
 - **How a fix reaches an app:** each app's `Dockerfile` names the new kit
   version and digest, the app is rebuilt, and its image is validated again
   (part B). Nothing reaches an app until then.
 
 ## Testing before a release
 
-The kit has no automated test. Before tagging a release, run
-`sh web/check-deps.sh` on a host or image that has the tools, and on one
-without nginx: it prints warnings and exits `0` either way. After the release,
+The kit has no automated test. Before tagging a release:
+
+- `sh web/check-deps.sh` on a host or image that has the tools, and on one
+  without nginx: it prints warnings and exits `0` either way; with
+  `private-net` too, on one with and one without Python.
+- **The gate, with its options off, behaves as before**: against a stand-in
+  app on `app.sock`, no token → `403`; `?token=` → `302` and the cookie; the
+  cookie → the app; a bearer header → `403`; the client's `Authorization`
+  reaches the app untouched; `/healthz` → `ok`. Compare with the previous
+  release's files. Then with `OSP_APP_BEARER=1` (the bearer header passes with
+  no cookie, a wrong one `403`, the header never reaches the app) and with
+  `OSP_APP_UPSTREAM_TOKEN_FILE` (the app sees the internal token on every
+  request and on the `/healthz` check), and with `OSP_APP_TOKEN_STORAGE_KEY`
+  in a real browser (headless Chrome is enough): the link with `?token=` ends on
+  the same path without it, the key holds the token, the cookie is set and
+  `HttpOnly`, the `?token=` address is not in the history, a wrong token `403`.
+- **The private network**, as an unprivileged user (`unshare -Urn true`
+  works), with a stand-in app on a TCP port: only the gate listens on the
+  host's network; requests reach the app through the forwarder; outbound works
+  through the proxy to a stand-in internet (a network namespace and a veth
+  pair) and is refused for loopback, `169.254.169.254` and the host's own
+  addresses; the app's environment has no `OSP_APP_TOKEN`. Cancel (`143`),
+  the app killed and the forwarder killed (`1`), nothing left each time.
+  `OSP_PRIVATE_NET` `auto` / `1` / `0` with namespaces allowed and forbidden
+  (a `python3` first on `PATH` whose `--check` fails stands in for a system
+  that forbids them), with and without `APPTAINER_CONTAINER` set. After the release,
 each app that moves to the new kit runs its own tests and part B
 (`osp-ops`, `runbooks/validate-system.md`, "What to run, per repository").
 

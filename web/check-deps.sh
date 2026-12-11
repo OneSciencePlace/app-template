@@ -4,10 +4,13 @@
 #
 #     RUN /app/web/check-deps.sh                 # session, gate and supervisor
 #     RUN /app/web/check-deps.sh session         # only what session-env.sh needs
+#     RUN /app/web/check-deps.sh session gate supervisor private-net
 #
 # Parts: session (session-env.sh, every interactive app), gate (token-gate.sh
-# and nginx.conf.template), supervisor (supervise.sh). With no argument, all
-# three: every interactive app uses all three. Prints one line per check and
+# and nginx.conf.template), supervisor (supervise.sh), private-net
+# (private-net.sh, osp-netns.py, osp-egress.py: only apps that run in a
+# private network). With no argument, the first three: every interactive app
+# uses those; an app that uses private-net.sh names all four. Prints one line per check and
 # a WARNING naming anything missing, then exits 0: it never fails a build
 # (osp-ops plan D-13: image authors are not stopped at build time). An image
 # that lacks something builds, and its sessions fail at start-up instead, on
@@ -68,8 +71,23 @@ for part in $parts; do
         fi
         have setsid && ok "supervisor: setsid" || bad "supervisor: setsid (util-linux or BusyBox)"
         ;;
+    private-net)
+        py=${OSP_PYTHON:-python3}
+        # A full standard library: Debian's python3-minimal lacks asyncio and ctypes.
+        if have "$py" && "$py" -I -c 'import sys, asyncio, ctypes, ipaddress, subprocess
+sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then
+            ok "private-net: $py ($("$py" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])'))"
+        else
+            bad "private-net: Python >= 3.8 with asyncio and ctypes as '$py' (Debian/Ubuntu: python3, not python3-minimal; or set OSP_PYTHON)"
+        fi
+        [ -f /etc/hosts ] && ok "private-net: /etc/hosts" \
+            || bad "private-net: /etc/hosts (the private network binds its own over it)"
+        for f in private-net.sh osp-netns.py osp-egress.py; do
+            [ -r "/app/web/$f" ] && ok "private-net: /app/web/$f" || bad "private-net: /app/web/$f (copy web/ from the kit)"
+        done
+        ;;
     *)
-        bad "unknown part '$part' (session, gate, supervisor)"
+        bad "unknown part '$part' (session, gate, supervisor, private-net)"
         ;;
     esac
 done

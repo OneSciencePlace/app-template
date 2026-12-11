@@ -1,8 +1,13 @@
 # nginx.conf.template - per-session token gate for apps with no native
-# URL-token auth. Rendered by web/token-gate.sh with envsubst; ${OSP_APP_PORT},
-# ${OSP_APP_BIND}, ${OSP_APP_TOKEN}, ${OSP_APP_TOKEN_NAME}, ${OSP_APP_SOCK_DIR},
-# ${OSP_APP_HEALTH_PATH} and ${NGINX_DIR} are substituted, every other
-# $variable is nginx's own.
+# URL-token auth. Rendered by web/token-gate.sh with envsubst, which replaces
+# only the names its call lists (OSP_APP_PORT, OSP_APP_BIND, OSP_APP_TOKEN,
+# OSP_APP_TOKEN_NAME, OSP_APP_SOCK_DIR, OSP_APP_HEALTH_PATH, NGINX_DIR,
+# OSP_GATE_BEARER_KEY, OSP_GATE_UPSTREAM_AUTH, OSP_GATE_EXCHANGE_PAGE,
+# OSP_GATE_EXCHANGE_LOCATION, each written as a shell variable below); every
+# other $variable is nginx's own. (Named here without the braces, or envsubst
+# would replace them in this comment too.) The last four are lines that
+# token-gate.sh writes, empty unless the app opts in (OSP_APP_BEARER,
+# OSP_APP_UPSTREAM_TOKEN_FILE, OSP_APP_TOKEN_STORAGE_KEY).
 #
 # Runs entirely unprivileged: no `user` directive (that one needs root), a
 # listen port >= 1024, and every writable path under ${NGINX_DIR}, inside the
@@ -69,10 +74,23 @@ http {
         '${OSP_APP_TOKEN}' 1;
         default        0;
     }
-    map "$token_in_query:$token_in_cookie" $gate {
-        '1:0'   exchange;    # valid token in the URL, no cookie yet
-        '1:1'   pass;
-        '0:1'   pass;
+    # A third way in, for programs, only where the app opts in
+    # (OSP_APP_BEARER=1): the token in an "Authorization: Bearer <token>"
+    # header, on every request, with no cookie and no redirect. Without the
+    # opt-in this map has no key besides the default, so $token_in_header is
+    # always 0 and the gate below is exactly the two ways in above.
+    map $http_authorization $token_in_header {
+${OSP_GATE_BEARER_KEY}
+        default        0;
+    }
+    map "$token_in_query:$token_in_cookie:$token_in_header" $gate {
+        '1:0:0' exchange;    # valid token in the URL, no cookie yet
+        '1:1:0' pass;
+        '0:1:0' pass;
+        '0:0:1' pass;        # a program's bearer header: never a cookie
+        '1:0:1' pass;
+        '0:1:1' pass;
+        '1:1:1' pass;
         default deny;
     }
 
@@ -113,16 +131,27 @@ http {
             proxy_pass              http://osp_app/${OSP_APP_HEALTH_PATH};
             proxy_pass_request_body off;
             proxy_set_header        Content-Length "";
+            ${OSP_GATE_UPSTREAM_AUTH}
         }
         location @unhealthy {
             return 503;
         }
+
+        # Empty unless the app opts in (OSP_APP_TOKEN_STORAGE_KEY): the token
+        # exchange answered with a small fixed page, which sets the cookie as
+        # above, also keeps the token in the browser's local storage under the
+        # app's key (for a page of the app's that reads it from there), and
+        # replaces itself with the same path, without the token.
+${OSP_GATE_EXCHANGE_LOCATION}
 
         location / {
             # Trade the query-string token for a cookie, then redirect to the
             # same path without it -- so the secret stops travelling in URLs,
             # browser history and Referer headers after the first hop.
             if ($gate = exchange) {
+                # Empty unless the app opts in (OSP_APP_TOKEN_STORAGE_KEY): then
+                # the exchange is answered by the page below instead.
+                ${OSP_GATE_EXCHANGE_PAGE}
                 add_header Set-Cookie "${OSP_APP_TOKEN_NAME}=${OSP_APP_TOKEN}; Path=/; HttpOnly; SameSite=Lax; Secure" always;
                 return 302 $uri;
             }
@@ -150,6 +179,12 @@ http {
             proxy_set_header   X-Forwarded-Host  $host;
             proxy_set_header   Upgrade           $http_upgrade;
             proxy_set_header   Connection        $connection_upgrade;
+            # Empty unless the app opts in. With OSP_APP_BEARER=1: the
+            # client's Authorization header is dropped, so the session token
+            # a program sent never reaches the app. With
+            # OSP_APP_UPSTREAM_TOKEN_FILE: replaced by the app's own internal
+            # token, for an app whose login cannot be turned off.
+            ${OSP_GATE_UPSTREAM_AUTH}
 
             # Interactive sessions are long-lived and stream; don't buffer them
             # and don't time the websocket out after the default 60s.
