@@ -244,6 +244,10 @@ What an image may assume under the Apptainer profile:
 (under the private `/tmp`) or is the one authenticated TCP listener. Nothing
 else: no second TCP port, not even on `127.0.0.1`; no abstract Unix socket; no
 socket or secret under `$TMPDIR` or in the job directory.
+An app whose servers cannot use Unix sockets keeps the rule by running them in
+a private network it makes itself (osp-ops plan D-14; §4a, *When the app
+cannot use a Unix socket*): their TCP ports exist only on that network's own
+loopback, which no other session can reach.
 
 **Policy.** An interactive app is offered on a system only after three
 validations pass, each recorded in `osp-ops`: the **system** (its profile keeps
@@ -426,7 +430,8 @@ and the browser refuses them.
 ### The kit: `web/` comes from an image, not a copy
 
 The session files — `session-env.sh`, `supervise.sh`, `token-gate.sh`,
-`nginx.conf.template` — are written once, in `app-template/web/`, and published
+`nginx.conf.template`, and for apps in a private network `private-net.sh`,
+`osp-netns.py` and `osp-egress.py` — are written once, in `app-template/web/`, and published
 as a files-only image, `ghcr.io/onescienceplace/app-kit`, with the template's
 version (git tag `v1.1.0` publishes `app-kit:1.1.0`; `kit/Dockerfile`,
 `.github/workflows/kit.yml`). An app copies them from it, pinned by tag and
@@ -466,6 +471,10 @@ easier to act on than a session failing on a compute node.
 | `OSP_APP_TOKEN_NAME` | `token` | caller | the query parameter it arrives in, `[A-Za-z0-9_]` |
 | `OSP_APP_HEALTH_PATH` | empty (`/`) | the app's entrypoint | what the gate's `/healthz` asks the app for (`vnc.html` for noVNC, `api` for JupyterLab) |
 | `OSP_APP_SOCK_DIR` | — | `session-env.sh` | a fresh `0700` directory under `/tmp`; never taken from the caller |
+| `OSP_APP_BEARER` | `0` | the app's entrypoint | `1`: the gate also accepts `Authorization: Bearer <token>`, for programs |
+| `OSP_APP_UPSTREAM_TOKEN_FILE` | empty | the app's entrypoint | a file in `$OSP_APP_SOCK_DIR` with the app's own internal token, which the gate sends upstream |
+| `OSP_PRIVATE_NET` | `auto` | caller | for an app in a private network: `auto`, `1` or `0` (*When the app cannot use a Unix socket*) |
+| `OSP_PYTHON` | `python3` | the image | the Python that runs `osp-netns.py` and `osp-egress.py` |
 
 `OSP_APP_UPSTREAM_PORT` is retired: the app behind the gate is
 `$OSP_APP_SOCK_DIR/app.sock`.
@@ -529,6 +538,51 @@ websockify. (`--web-auth` does extend those plugins to static files; coverage
 was never the gap.) Expect the same of the next app, and put the
 authentication in the gate rather than re-solving it per app, in whatever
 language that app happens to be.
+
+**An app whose login cannot be turned off** gets an internal token instead:
+the entrypoint makes one with `osp_secret_file` (in the session directory,
+`0600`, never printed), gives it to the app through its environment, and
+names the file in `OSP_APP_UPSTREAM_TOKEN_FILE`; the gate then sends
+`Authorization: Bearer <it>` on every request it lets through, its `/healthz`
+check included, replacing whatever the client sent. Users never see it.
+`app-web-flexserv` (FlexServ's token cannot be switched off).
+
+**Programs, not only browsers.** An app with an API that scripts or SDKs call
+sets `OSP_APP_BEARER=1`: the gate also lets in a request carrying
+`Authorization: Bearer <OSP_APP_TOKEN>`, on every request, with no cookie and
+no redirect, and drops that header before proxying, so the session token
+never reaches the app. Off by default; browsers are unaffected either way.
+
+### When the app cannot use a Unix socket: a private network
+
+Some apps are several servers on TCP that cannot use Unix sockets, some on
+fixed ports, or one server that cannot choose its address (Texera's stack;
+FlexServ's gateway, which listens on every interface). Under Apptainer /
+Singularity those ports would be on the node's network. Such an app runs in
+a private network the image makes itself (osp-ops plan D-14), through the
+kit's `web/private-net.sh`:
+
+```bash
+. /app/web/private-net.sh                  # after session-env.sh and supervise.sh
+osp_spawn_private app --forward 8000 -- /opt/app/bin/server --port 8000
+```
+
+`osp-netns.py` creates an unprivileged user, network and mount namespace (own
+uid and gid only, loopback up, its own `/etc/hosts` and `/etc/resolv.conf`)
+and runs the app in it, with a forwarder from `$OSP_APP_SOCK_DIR/app.sock` to
+the app's port and a relay to the session's outbound proxy (`osp-egress.py`,
+on the node's side, on a Unix socket; it refuses loopback, link-local,
+multicast and the node's own addresses, and fails closed). The gate in front
+is unchanged. `OSP_PRIVATE_NET` decides per run: `auto` (default: make one,
+and under Apptainer / Singularity refuse to start if it cannot be made;
+under Docker, where each job has a network of its own, start without it), `1`
+(make one or refuse), `0` (never; the app's ports are then on the node's
+network under Apptainer, with a warning in the log: the user's choice).
+Systems that offer such an app must allow unprivileged user and network
+namespaces, which their validation checks. The image needs Python ≥ 3.8 with
+a full standard library (`OSP_PYTHON`) and runs
+`RUN /app/web/check-deps.sh session gate supervisor private-net`.
+`web/README.md` has the details.
 
 ### What the gate does, and why each piece is there
 
@@ -713,6 +767,10 @@ same user, so treat the session token like any other secret:
   `env -u OSP_APP_TOKEN` so it, and everything it starts (kernels, terminals),
   never holds it; only the gate needs it. Every interactive example does,
   the desktops included.
+
+An app's internal token (*An app whose login cannot be turned off*, above)
+follows the same rules: made in the session directory, given to the app
+through its environment only, never printed.
 
 The redirect that trades `?token=` for a cookie is part of the same discipline:
 it keeps the secret out of browser history and `Referer` headers after one hop.

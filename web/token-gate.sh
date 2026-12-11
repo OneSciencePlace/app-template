@@ -29,6 +29,50 @@ case "$OSP_APP_HEALTH_PATH" in
         exit 1 ;;
 esac
 
+# Programs (opt-in, set by the app's entrypoint): OSP_APP_BEARER=1 also lets a
+# request in that carries "Authorization: Bearer <OSP_APP_TOKEN>", with no
+# cookie and no redirect, and drops the client's Authorization header before
+# proxying, so the session token never reaches the app. Default 0: only the
+# query parameter and the cookie, as always.
+: "${OSP_APP_BEARER:=0}"
+case "$OSP_APP_BEARER" in
+    0|1) ;;
+    *) echo "[gate] OSP_APP_BEARER must be 0 or 1, got '$OSP_APP_BEARER'" >&2; exit 1 ;;
+esac
+
+# An app whose own login cannot be turned off (opt-in): OSP_APP_UPSTREAM_TOKEN_FILE
+# names a file in the session directory holding that app's internal token. The
+# gate then sends "Authorization: Bearer <it>" on every request it lets
+# through (the /healthz check included), replacing whatever the client sent.
+# Users and programs never see it; only the gate and the app hold it.
+: "${OSP_APP_UPSTREAM_TOKEN_FILE:=}"
+
+OSP_GATE_BEARER_KEY=""
+OSP_GATE_UPSTREAM_AUTH=""
+if [ "$OSP_APP_BEARER" = 1 ]; then
+    # shellcheck disable=SC2089  # literal quotes: configuration text, not words
+    OSP_GATE_BEARER_KEY="        'Bearer ${OSP_APP_TOKEN}' 1;"
+    OSP_GATE_UPSTREAM_AUTH='proxy_set_header   Authorization     "";'
+fi
+if [ -n "$OSP_APP_UPSTREAM_TOKEN_FILE" ]; then
+    case "$OSP_APP_UPSTREAM_TOKEN_FILE" in
+        "$OSP_APP_SOCK_DIR"/*) ;;
+        *) echo "[gate] OSP_APP_UPSTREAM_TOKEN_FILE must be in the session directory (\$OSP_APP_SOCK_DIR)" >&2; exit 1 ;;
+    esac
+    _up=""
+    IFS= read -r _up 2>/dev/null < "$OSP_APP_UPSTREAM_TOKEN_FILE" || [ -n "$_up" ] || {
+        echo "[gate] cannot read OSP_APP_UPSTREAM_TOKEN_FILE" >&2; exit 1; }
+    # Written into the configuration: the same characters and length as the
+    # session token, so it cannot change the configuration's meaning.
+    case "$_up" in
+        ''|*[!A-Za-z0-9._~-]*) echo "[gate] the upstream token must match [A-Za-z0-9._~-]+" >&2; exit 1 ;;
+    esac
+    [ "${#_up}" -le 200 ] || { echo "[gate] the upstream token is longer than 200 characters" >&2; exit 1; }
+    # shellcheck disable=SC2089  # literal quotes: configuration text, not words
+    OSP_GATE_UPSTREAM_AUTH="proxy_set_header   Authorization     \"Bearer ${_up}\";"
+    unset _up
+fi
+
 # Everything nginx writes goes inside the session directory: the .sif is
 # read-only, and the rendered config holds the token in plaintext. One
 # directory per session, never per uid -- under a community account every
@@ -38,13 +82,16 @@ umask 077
 mkdir -p "$NGINX_DIR"
 printf 'ok\n' > "$NGINX_DIR/healthz.ok"    # the body /healthz returns when ready
 
+# shellcheck disable=SC2090  # exported as text for envsubst, never expanded as words
 export OSP_APP_PORT OSP_APP_BIND OSP_APP_TOKEN OSP_APP_TOKEN_NAME \
-       OSP_APP_SOCK_DIR OSP_APP_HEALTH_PATH NGINX_DIR
+       OSP_APP_SOCK_DIR OSP_APP_HEALTH_PATH NGINX_DIR \
+       OSP_GATE_BEARER_KEY OSP_GATE_UPSTREAM_AUTH
 # The restricted form of envsubst substitutes ONLY these names, leaving nginx's
 # own $variables in the template untouched.
 # shellcheck disable=SC2016  # single quotes on purpose: names, not values
-envsubst '${OSP_APP_PORT} ${OSP_APP_BIND} ${OSP_APP_TOKEN} ${OSP_APP_TOKEN_NAME} ${OSP_APP_SOCK_DIR} ${OSP_APP_HEALTH_PATH} ${NGINX_DIR}' \
+envsubst '${OSP_APP_PORT} ${OSP_APP_BIND} ${OSP_APP_TOKEN} ${OSP_APP_TOKEN_NAME} ${OSP_APP_SOCK_DIR} ${OSP_APP_HEALTH_PATH} ${NGINX_DIR} ${OSP_GATE_BEARER_KEY} ${OSP_GATE_UPSTREAM_AUTH}' \
     < /app/web/nginx.conf.template > "$NGINX_DIR/nginx.conf"
+unset OSP_GATE_BEARER_KEY OSP_GATE_UPSTREAM_AUTH
 
 # -e stderr: nginx opens its default error log before it reads the config,
 # and that default is inside the read-only image. nginx older than 1.19.5 has

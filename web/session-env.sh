@@ -39,6 +39,16 @@
 #
 #   HOME                /tmp -> $OSP_APP_SOCK_DIR/home
 #   XDG_CACHE_HOME      unset or /tmp/.cache -> $TMPDIR/<session dir name>/cache
+#
+# Defined here, for the entrypoint:
+#
+#   osp_secret_file NAME  writes a new random secret (64 hex characters) to
+#                         $OSP_APP_SOCK_DIR/NAME, mode 0600, and prints the
+#                         path. For an app's internal secrets: an app whose own
+#                         login cannot be turned off gets one as its token, and
+#                         the gate sends it (OSP_APP_UPSTREAM_TOKEN_FILE,
+#                         web/token-gate.sh). Never printed, never on a
+#                         command line.
 
 # Everything this session creates is private to it. The entrypoint sets this
 # too; it is repeated so that sourcing this file is enough on its own.
@@ -128,6 +138,16 @@ fi
 
 export OSP_APP_PORT OSP_APP_BIND OSP_APP_TOKEN OSP_APP_TOKEN_NAME OSP_APP_SOCK_DIR
 export HOME XDG_CACHE_HOME
+
+# osp_secret_file NAME: a new random secret in the session directory (see the
+# header). The same source as a generated session token.
+osp_secret_file() {
+    case "${1:-}" in
+        ''|*[!A-Za-z0-9._-]*|.*) echo "[session] osp_secret_file: bad name '${1:-}'" >&2; return 1 ;;
+    esac
+    ( umask 077; od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$OSP_APP_SOCK_DIR/$1" ) || return 1
+    printf '%s\n' "$OSP_APP_SOCK_DIR/$1"
+}
 
 # The port, for the job script. The token is printed only when it was
 # generated here (a local run, where nobody else knows it). When the launcher
